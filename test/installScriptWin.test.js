@@ -581,3 +581,22 @@ test('renderInstallPs1 does not follow an existing task: a fresh install goes to
   const script = renderInstallPs1({ serverUrl: 'http://x', code: 'ABC', sourceSha: SHA });
   assert.ok(!script.includes('$FromTask'));
 });
+
+// ---- a damaged download ------------------------------------------------------
+test('a release that does not match its manifest is downloaded again, never installed', () => {
+  const script = renderUpdatePs1({ serverUrl: 'http://x', sourceSha: SHA });
+  assert.match(script, /for \(\$try = 1; \$try -le \$attempts; \$try\+\+\)/);
+  // The only way out of the loop with a release is a matching hash.
+  assert.match(script, /if \(\$actual -eq \$want\) \{ break \}/);
+  // A miss reports both byte counts, and the last one still refuses.
+  assert.match(script, /manifest says \$want \(\$wantBytes bytes\), got \$actual \(\$gotBytes bytes\)/);
+  assert.match(script, /does not match its own signed manifest after \$attempts downloads/);
+});
+
+test('the launcher text does not overwrite the version the update reports', () => {
+  // PowerShell variable names are case-insensitive: $before and $Before are one
+  // variable, and "updated from v<the whole launcher> to v0.50.3" was the result.
+  const script = renderUpdatePs1({ serverUrl: 'http://x', sourceSha: SHA });
+  const names = script.match(/\$before\b/gi) || [];
+  assert.ok(names.length > 0 && names.every((n) => n === '$Before'), `mixed-case uses: ${[...new Set(names)]}`);
+});

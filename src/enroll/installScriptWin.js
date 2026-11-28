@@ -413,6 +413,34 @@ while ($true) {
   Start-Sleep -Milliseconds 500
 }`;
 
+// Where an EXISTING agent lives, for the scripts that act on one (update,
+// uninstall). The scheduled task is the authority: it names the launcher that
+// actually runs, and the launcher names the token and the log. Assuming the
+// default path instead updated a stale copy in C:\ProgramData\BlueEye while the
+// running agent sat untouched in C:\ProgramData\BlueEyes — and then reported
+// that the agent had not come up. Order: explicit env override, then the task,
+// then the default. A task whose action is not a launcher .cmd (hand-rolled)
+// falls through to the default, as before.
+const PS_LOCATE_INSTALL = `$FromTask = @{}
+try {
+  $taskAction = (Get-ScheduledTask -TaskName $ServiceName -ErrorAction SilentlyContinue).Actions | Select-Object -First 1
+  $taskLauncher = if ($taskAction -and $taskAction.Execute) { ([string]$taskAction.Execute).Trim('"') } else { '' }
+  if ($taskLauncher -and ($taskLauncher -like '*.cmd') -and (Test-Path $taskLauncher)) {
+    $FromTask.Install = Split-Path -Parent $taskLauncher
+    # Siblings of the install dir unless the launcher says otherwise.
+    $FromTask.State = Join-Path (Split-Path -Parent $FromTask.Install) 'state'
+    $FromTask.Log   = Join-Path (Split-Path -Parent $FromTask.Install) 'logs'
+    foreach ($l in Get-Content $taskLauncher) {
+      if ($l -match '^\\s*set\\s+"?BLUEEYE_TOKEN_PATH=([^"]+)') { $FromTask.State = Split-Path -Parent ($Matches[1].Trim()) }
+      if ($l -match '^\\s*set\\s+"?BLUEEYE_ACTION_LOG=([^"]+)') { $FromTask.Log = Split-Path -Parent ($Matches[1].Trim()) }
+    }
+  }
+} catch { $FromTask = @{} }
+$InstallDir = if ($env:BLUEEYE_INSTALL_DIR) { $env:BLUEEYE_INSTALL_DIR } elseif ($FromTask.Install) { $FromTask.Install } else { Join-Path $env:ProgramData 'BlueEye\\agent' }
+$StateDir   = if ($env:BLUEEYE_STATE_DIR)   { $env:BLUEEYE_STATE_DIR }   elseif ($FromTask.State)   { $FromTask.State }   else { Join-Path $env:ProgramData 'BlueEye\\state' }
+$LogDir     = if ($env:BLUEEYE_LOG_DIR)     { $env:BLUEEYE_LOG_DIR }     elseif ($FromTask.Log)     { $FromTask.Log }     else { Join-Path $env:ProgramData 'BlueEye\\logs' }
+`;
+
 function renderInstallPs1({
   serverUrl,
   code,
@@ -692,10 +720,7 @@ $SourceSha256    = '${psSq(sourceSha)}'
 $ServiceName     = '${psSq(serviceName)}'
 $AgentVersion    = '${psSq(agentVersion)}'
 
-$InstallDir = if ($env:BLUEEYE_INSTALL_DIR) { $env:BLUEEYE_INSTALL_DIR } else { Join-Path $env:ProgramData 'BlueEye\\agent' }
-$StateDir   = if ($env:BLUEEYE_STATE_DIR)   { $env:BLUEEYE_STATE_DIR }   else { Join-Path $env:ProgramData 'BlueEye\\state' }
-$LogDir     = if ($env:BLUEEYE_LOG_DIR)     { $env:BLUEEYE_LOG_DIR }     else { Join-Path $env:ProgramData 'BlueEye\\logs' }
-$TokenPath  = Join-Path $StateDir 'token'
+${PS_LOCATE_INSTALL}$TokenPath  = Join-Path $StateDir 'token'
 $ConfigPath = Join-Path $StateDir 'config.json'
 
 ${PS_COMMON}
@@ -931,10 +956,7 @@ function renderUninstallPs1({ serviceName = 'blueeye-agent' } = {}) {
 $ErrorActionPreference = 'Continue'
 
 $ServiceName = '${psSq(serviceName)}'
-$InstallDir = if ($env:BLUEEYE_INSTALL_DIR) { $env:BLUEEYE_INSTALL_DIR } else { Join-Path $env:ProgramData 'BlueEye\\agent' }
-$StateDir   = if ($env:BLUEEYE_STATE_DIR)   { $env:BLUEEYE_STATE_DIR }   else { Join-Path $env:ProgramData 'BlueEye\\state' }
-$LogDir     = if ($env:BLUEEYE_LOG_DIR)     { $env:BLUEEYE_LOG_DIR }     else { Join-Path $env:ProgramData 'BlueEye\\logs' }
-
+${PS_LOCATE_INSTALL}
 function Info([string]$m) { Write-Host "[blueeye] $m" }
 
 # Unregistering the SYSTEM task and removing ProgramData dirs needs elevation;

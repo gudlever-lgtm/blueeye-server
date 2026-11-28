@@ -241,7 +241,11 @@ Agents hands the operator a copy-paste one-liner instead:
   `run-agent.cmd` launcher is preserved across the swap (it lives in the install
   dir), and the scheduled task is only re-registered if it has gone missing.
 
-It honours the same `BLUEEYE_INSTALL_DIR` / `_STATE_DIR` / `_LOG_DIR` overrides and
+It finds the agent from the **scheduled task**: the task names the launcher that
+runs, and the launcher names the token and the log. A host with a stale second
+copy at the default path therefore has the running agent updated, not the copy
+(`uninstall.ps1` locates it the same way). `BLUEEYE_INSTALL_DIR` / `_STATE_DIR` /
+`_LOG_DIR` still override that, and it honours
 the same `BLUEEYE_DRY_RUN` (verify-then-stop) hook as the installer. macOS/Docker
 agents still upgrade by re-running their installer on the host.
 

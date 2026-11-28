@@ -550,3 +550,34 @@ test('the update script stays pure ASCII after the rewrite block', () => {
   const bad = [...script].filter((c) => c.charCodeAt(0) > 127);
   assert.deepEqual(bad, [], `non-ASCII in the generated script: ${JSON.stringify(bad.join(''))}`);
 });
+
+// ---- where an existing agent lives ------------------------------------------
+// The scheduled task names the launcher that runs; the launcher names the token
+// and the log. A host with a second, stale copy at the default path must have
+// the RUNNING one updated or removed, not whichever sits at the default.
+for (const [name, render] of [
+  ['renderUpdatePs1', () => renderUpdatePs1({ serverUrl: 'http://x', sourceSha: SHA })],
+  ['renderUninstallPs1', () => renderUninstallPs1()],
+]) {
+  test(`${name} takes the install dir from the scheduled task before the default path`, () => {
+    const script = render();
+    const task = script.indexOf('(Get-ScheduledTask -TaskName $ServiceName -ErrorAction SilentlyContinue).Actions');
+    const assign = script.indexOf('$InstallDir = if ($env:BLUEEYE_INSTALL_DIR)');
+    assert.ok(task > 0 && assign > task, 'the task is read before $InstallDir is decided');
+    // env override, then the task, then the default — for all three dirs.
+    assert.match(script, /\$InstallDir = if \(\$env:BLUEEYE_INSTALL_DIR\) \{[^}]+\} elseif \(\$FromTask\.Install\) \{ \$FromTask\.Install \} else \{ Join-Path \$env:ProgramData 'BlueEye\\agent' \}/);
+    assert.match(script, /\$StateDir\s+= if \(\$env:BLUEEYE_STATE_DIR\)\s+\{[^}]+\}\s+elseif \(\$FromTask\.State\)/);
+    assert.match(script, /\$LogDir\s+= if \(\$env:BLUEEYE_LOG_DIR\)\s+\{[^}]+\}\s+elseif \(\$FromTask\.Log\)/);
+    // The token and log dirs come from the launcher's own lines.
+    assert.match(script, /BLUEEYE_TOKEN_PATH=\(\[\^"\]\+\)/);
+    assert.match(script, /BLUEEYE_ACTION_LOG=\(\[\^"\]\+\)/);
+    // The task is read before anything unregisters it.
+    const unregister = script.indexOf('Unregister-ScheduledTask');
+    assert.ok(unregister === -1 || unregister > task);
+  });
+}
+
+test('renderInstallPs1 does not follow an existing task: a fresh install goes to the default path', () => {
+  const script = renderInstallPs1({ serverUrl: 'http://x', code: 'ABC', sourceSha: SHA });
+  assert.ok(!script.includes('$FromTask'));
+});

@@ -36,6 +36,8 @@
 #       offered agent version via /system/version after deploy (optional)
 #   BLUEEYE_SERVICE_ASSURANCE=1 ./scripts/deploy.sh       # also run the Service
 #       Assurance worker (see above; remembered on later deploys)
+#   BLUEEYE_SKIP_DOCKER_PRUNE=1 ./scripts/deploy.sh       # do not remove stale
+#       Docker build cache and untagged images after the build
 #   BLUEEYE_DUMP_KEEP=20 ./scripts/deploy.sh              # keep the newest 20
 #       pre-migration dumps instead of the default 10 (0 = keep them all)
 #
@@ -254,6 +256,28 @@ elif [ "$HAVE_WORKERS" -gt 0 ]; then
   COMPOSE_PROFILES="$ASSURANCE_PROFILE" "${DC[@]}" rm -sf "$ASSURANCE_SERVICE" || true
 else
   log "Service Assurance worker: not deployed on this host (BLUEEYE_SERVICE_ASSURANCE=1 to start one)"
+fi
+
+# --- Reclaim Docker disk space ----------------------------------------------
+# Every `up --build` leaves the previous image untagged and adds to BuildKit's
+# cache, and nothing ever removes either. On the host this script was written
+# for that reached 12 GB of cache, the disk hit 100%, the server could not
+# start, and the reverse proxy — which spools large responses to disk — cut
+# agent release downloads short, so updates failed their checksum.
+#
+# Only what a rebuild recreates is removed: build cache not used for 24 hours
+# (the layers this deploy just used stay, so the next build is still warm) and
+# untagged images. Volumes and tagged images are never touched. Both commands
+# are host-wide, so on a host shared with other Docker projects their stale
+# cache goes too; BLUEEYE_SKIP_DOCKER_PRUNE=1 leaves it all alone. Best-effort:
+# a failure here never fails the deploy.
+if [ "${BLUEEYE_SKIP_DOCKER_PRUNE:-0}" = "1" ]; then
+  log "Docker cleanup skipped (BLUEEYE_SKIP_DOCKER_PRUNE=1)"
+else
+  log "Reclaiming Docker disk space (build cache unused for 24h, untagged images)"
+  docker builder prune -f --filter until=24h 2>/dev/null | tail -1 || warn "Could not prune the Docker build cache."
+  docker image prune -f 2>/dev/null | tail -1 || warn "Could not prune untagged Docker images."
+  df -h "$SERVER_DIR" 2>/dev/null | tail -1 || true
 fi
 
 log "Stack status"

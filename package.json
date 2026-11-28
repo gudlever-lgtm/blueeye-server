@@ -1,6 +1,6 @@
 {
   "name": "blueeye-server",
-  "version": "0.251.3",
+  "version": "0.251.4",
   "releaseDate": "2026-11-28",
   "private": true,
   "description": "BlueEye Network Resilience System — on-prem, single-tenant API server (Node/Express + MySQL).",

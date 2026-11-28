@@ -465,15 +465,18 @@
       // the one deployment fact people look for on every screenful (and the
       // update badge rides on it), and hiding it behind a column set meant the
       // reader had to go looking for a column that used to be right there.
+      // The widths of a set add up to no more than ~1370px, the panel's width
+      // on a 1920px screen with the sidebar open. table.dt is table-layout:
+      // fixed, so a set that adds up to more makes the table scroll sideways.
       var FIXED_LEFT = [
-        { key: 'agent', label: t('fleet.col.agent'), width: '210px', sortable: true },
+        { key: 'agent', label: t('fleet.col.agent'), width: '198px', sortable: true },
         { key: 'health', label: t('fleet.col.health'), width: '120px', sortable: true },
         { key: 'version', label: t('ag.col.version'), width: '168px', sortable: true },
       ];
       function fixedRight() {
         return [
-          { key: 'location', label: t('fleet.col.location'), width: '140px', sortable: true },
-          { key: 'seen', label: t('fleet.col.seen'), width: '128px', sortable: true, time: true },
+          { key: 'location', label: t('fleet.col.location'), width: '124px', sortable: true },
+          { key: 'seen', label: t('fleet.col.seen'), width: '120px', sortable: true, time: true },
         ].concat(adminById ? [{ key: 'act', label: '', width: '116px' }] : []);
       }
 
@@ -482,7 +485,7 @@
           return [
             { key: 'loss', label: t('fleet.col.loss'), width: '84px', sortable: true, num: true },
             { key: 'latency', label: t('fleet.col.latency'), width: '120px', sortable: true, num: true },
-            { key: 'jitter', label: t('fleet.col.jitter'), width: '110px', sortable: true, num: true },
+            { key: 'jitter', label: t('fleet.col.jitter'), width: '100px', sortable: true, num: true },
             { key: 'targets', label: t('fleet.col.targets'), width: '92px', num: true },
             { key: 'speed', label: t('fleet.col.speed'), width: '120px', num: true },
           ];
@@ -499,7 +502,7 @@
             { key: 'portFaults', label: t('fleet.col.portFaults'), width: '132px', sortable: true, num: true },
             { key: 'link', label: t('fleet.col.link'), width: '104px', sortable: true },
             { key: 'nic', label: t('fleet.col.nic'), width: '76px', sortable: true, num: true },
-            { key: 'firmware', label: t('fleet.col.firmware'), width: '132px', sortable: true },
+            { key: 'firmware', label: t('fleet.col.firmware'), width: '124px', sortable: true },
           ];
         },
       };

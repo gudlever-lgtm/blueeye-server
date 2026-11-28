@@ -248,40 +248,58 @@ function Save-ReleaseKey([string]$keyFile, [string]$stateDir) {
 # downgrade the install to the path that has no signature at all.
 function Get-AgentRelease([string]$outFile, [string]$tmp, [string]$stateDir, [string]$verb) {
   $hdrFile = Join-Path $tmp 'release.hdr'
-  try {
-    $resp = Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/enroll/agent-release.tgz" -OutFile $outFile -PassThru
-  } catch {
-    return $false
-  }
-  $manifestB64 = $resp.Headers['X-Release-Manifest']
-  $sigB64      = $resp.Headers['X-Release-Signature']
-  $relVersion  = $resp.Headers['X-Release-Version']
-  if ($manifestB64 -is [array]) { $manifestB64 = $manifestB64[0] }
-  if ($sigB64 -is [array])      { $sigB64 = $sigB64[0] }
-  if ($relVersion -is [array])  { $relVersion = $relVersion[0] }
-  if (-not $manifestB64 -or -not $sigB64) {
-    Info 'signed release: the server served one without a manifest or signature - falling back to the source bundle'
-    return $false
-  }
+  # The download is tried a few times. The server re-hashes the release before
+  # every send, so a body that does not match its manifest was damaged on the
+  # way here - and a hop that damages one transfer often passes the next. What
+  # is NOT relaxed is the check: a release is installed only when its sha256
+  # matches the signed manifest, on whichever attempt that is. Each miss prints
+  # the byte counts, which is what tells a cut-off transfer from an altered one.
+  $attempts = 5
+  for ($try = 1; $try -le $attempts; $try++) {
+    try {
+      $resp = Invoke-WebRequest -UseBasicParsing -Uri "$ServerUrl/enroll/agent-release.tgz" -OutFile $outFile -PassThru
+    } catch {
+      return $false
+    }
+    $manifestB64 = $resp.Headers['X-Release-Manifest']
+    $sigB64      = $resp.Headers['X-Release-Signature']
+    $relVersion  = $resp.Headers['X-Release-Version']
+    if ($manifestB64 -is [array]) { $manifestB64 = $manifestB64[0] }
+    if ($sigB64 -is [array])      { $sigB64 = $sigB64[0] }
+    if ($relVersion -is [array])  { $relVersion = $relVersion[0] }
+    if (-not $manifestB64 -or -not $sigB64) {
+      Info 'signed release: the server served one without a manifest or signature - falling back to the source bundle'
+      return $false
+    }
 
-  $manifestFile = Join-Path $tmp 'release-manifest.bin'
-  try {
-    [IO.File]::WriteAllBytes($manifestFile, [Convert]::FromBase64String($manifestB64))
-  } catch {
-    Fail 'the signed release manifest could not be decoded - refusing to install'
-  }
+    $manifestFile = Join-Path $tmp 'release-manifest.bin'
+    try {
+      [IO.File]::WriteAllBytes($manifestFile, [Convert]::FromBase64String($manifestB64))
+    } catch {
+      Fail 'the signed release manifest could not be decoded - refusing to install'
+    }
 
-  # The sha256 the PUBLISHER put its name to. Read by pattern from the canonical
-  # manifest (keys sorted, no whitespace) and required to be exactly 64 hex, so a
-  # truncated or decorated value fails rather than matching something shorter.
-  $manifestText = [IO.File]::ReadAllText($manifestFile)
-  $m = [regex]::Match($manifestText, '"sha256":"([0-9a-f]{64})"')
-  if (-not $m.Success) { Fail 'the signed release manifest carries no usable sha256 - refusing to install' }
-  $want = $m.Groups[1].Value
+    # The sha256 the PUBLISHER put its name to. Read by pattern from the canonical
+    # manifest (keys sorted, no whitespace) and required to be exactly 64 hex, so a
+    # truncated or decorated value fails rather than matching something shorter.
+    $manifestText = [IO.File]::ReadAllText($manifestFile)
+    $m = [regex]::Match($manifestText, '"sha256":"([0-9a-f]{64})"')
+    if (-not $m.Success) { Fail 'the signed release manifest carries no usable sha256 - refusing to install' }
+    $want = $m.Groups[1].Value
 
-  $actual = (Get-FileHash -Algorithm SHA256 -Path $outFile).Hash.ToLower()
-  if ($actual -ne $want) {
-    Fail ("the signed release that arrived does not match its own signed manifest (manifest says $want, got $actual) - something between this host and the server altered or cached it. Refusing to $verb.")
+    $actual = (Get-FileHash -Algorithm SHA256 -Path $outFile).Hash.ToLower()
+    if ($actual -eq $want) { break }
+
+    $gotBytes = (Get-Item -LiteralPath $outFile).Length
+    $sz = [regex]::Match($manifestText, '"size":([0-9]+)')
+    $wantBytes = if ($sz.Success) { $sz.Groups[1].Value } else { 'unknown' }
+    $detail = "manifest says $want ($wantBytes bytes), got $actual ($gotBytes bytes)"
+    if ($try -lt $attempts) {
+      Info "signed release: download $try of $attempts does not match its signed manifest ($detail) - downloading it again ..."
+      Start-Sleep -Seconds 2
+      continue
+    }
+    Fail ("the signed release that arrived does not match its own signed manifest after $attempts downloads ($detail) - something between this host and the server altered or cached it, or cut it short. Refusing to $verb.")
   }
 
   $sigFile = Join-Path $tmp 'release.sig.b64'
@@ -836,8 +854,11 @@ try {
     # operator may have tuned it.
     $lines = @(Get-Content -Path $launcher -ErrorAction SilentlyContinue)
     if ($lines.Count -gt 0) {
-      $before = ($lines -join [string][char]10)
-      if ($before -match 'BLUEEYE_RUNTIME=') {
+      # Its own name: PowerShell variable names are case-insensitive, so a
+      # lower-case twin of the Before version variable overwrote the version
+      # this script reports having updated FROM.
+      $launcherWas = ($lines -join [string][char]10)
+      if ($launcherWas -match 'BLUEEYE_RUNTIME=') {
         $lines = $lines | ForEach-Object {
           if ($_ -match '^\\s*set\\s+"?BLUEEYE_RUNTIME=') { 'set "BLUEEYE_RUNTIME=scheduled-task"' } else { $_ }
         }
@@ -853,7 +874,7 @@ try {
         }
         $lines = $out.ToArray()
       }
-      if (($lines -join [string][char]10) -ne $before) {
+      if (($lines -join [string][char]10) -ne $launcherWas) {
         Set-Content -Path $launcher -Value $lines -Encoding ASCII
         Info 'launcher: BLUEEYE_RUNTIME is now scheduled-task - this agent can take one-click updates from the dashboard, so this script should not be needed again.'
       }

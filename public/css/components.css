@@ -323,6 +323,24 @@
      neighbour, which is how "Acknowledge" appeared clipped across the Repeats
      column. The column is sized for its widest label instead. */
   white-space: nowrap; }
+/* The actions cell stays pinned to the right edge of the scroll area. table.dt
+   is table-layout: fixed, so when the columns add up to more than the panel is
+   wide the table grows past it and scrolls sideways — and the ⋯ was the first
+   thing to leave the screen, on the Fleet table at any window under ~1700px.
+   A pinned cell needs an opaque background of its own (the panel's), and the
+   row states are layered over that rather than replacing it, because --hover
+   and --accent-weak are translucent and the columns scrolling underneath would
+   show through. */
+/* styles.css still says `table { overflow: hidden }` for the legacy tables. On
+   a table that makes the TABLE the scroll container sticky cells measure
+   against, so nothing inside it can stick to the wrapper that actually scrolls. */
+.ui table.dt { overflow: visible; }
+.ui table.dt td:has(> .row-act) { position: sticky; right: 0; overflow: visible; background: var(--elev-surface-1); }
+.ui table.dt tbody tr:hover td:has(> .row-act) {
+  background: linear-gradient(var(--hover), var(--hover)), var(--elev-surface-1); }
+.ui table.dt tbody tr[aria-selected="true"] td:has(> .row-act),
+.ui .dt tbody tr:has(.dt-check:checked) td:has(> .row-act) {
+  background: linear-gradient(var(--accent-weak), var(--accent-weak)), var(--elev-surface-1); }
 .ui .row-act .on-hover { opacity: 0; pointer-events: none; }
 .ui table.dt tbody tr:hover .row-act .on-hover,
 .ui .row-act .on-hover:focus-visible { opacity: 1; pointer-events: auto; }
